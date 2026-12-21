@@ -1,0 +1,20 @@
+services:
+  db:
+    build: ./db
+    environment:
+      POSTGRES_DB: adventureworks
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-admin-only}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-local-agent-only}
+    ports:
+      - "127.0.0.1:5433:5432"   # reachable only from this computer
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h 127.0.0.1: only true once the init scripts are done
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U sql_agent -d adventureworks"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  pgdata:

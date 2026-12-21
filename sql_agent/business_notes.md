@@ -1,0 +1,9 @@
+- Order data goes from 2022-05-30 to 2025-06-29. "Last" or "most recent" means relative to that data, not to today.
+- Revenue, sales or sales amount of ORDERS = SUM(sales.salesorderheader.subtotal), before tax and freight.
+- Revenue of PRODUCTS or categories = SUM(orderqty * unitprice * (1 - unitpricediscount)) from sales.salesorderdetail.
+- Units sold = SUM(sales.salesorderdetail.orderqty).
+- Product hierarchy: production.product -> production.productsubcategory -> production.productcategory.
+- Online orders: salesorderheader.onlineorderflag = true. The others were placed by a salesperson for a store.
+- A customer is a person (customer.personid) or a store (customer.storeid).
+- Names of people, including employees and salespeople, are in person.person, joined on businessentityid.
+- Current department of an employee: employeedepartmenthistory row with enddate IS NULL.
