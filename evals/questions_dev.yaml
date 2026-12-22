@@ -139,7 +139,7 @@
     WHERE NOT EXISTS (SELECT 1 FROM sales.salesorderdetail d WHERE d.productid = p.productid)
 - id: expensive_mountain_bikes
   type: join
-  question: Show the name and list price of the products in the 'Mountain Bikes' subcategory that cost more than 3000.
+  question: Show the name and list price of the products in the 'Mountain Bikes' subcategory with a list price above 3000.
   sql: >
     SELECT p.name, p.listprice FROM production.product p
     JOIN production.productsubcategory s ON s.productsubcategoryid = p.productsubcategoryid

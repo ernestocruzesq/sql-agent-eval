@@ -2,6 +2,7 @@
 - Revenue, sales or sales amount of ORDERS = SUM(sales.salesorderheader.subtotal), before tax and freight.
 - Revenue of PRODUCTS or categories = SUM(orderqty * unitprice * (1 - unitpricediscount)) from sales.salesorderdetail.
 - Units sold = SUM(sales.salesorderdetail.orderqty).
+- The price of a product is production.product.listprice. standardcost is what the product costs the company. Never use productlistpricehistory or productcosthistory unless the question asks how prices or costs changed over time.
 - Product hierarchy: production.product -> production.productsubcategory -> production.productcategory.
 - Online orders: salesorderheader.onlineorderflag = true. The others were placed by a salesperson for a store.
 - A customer is a person (customer.personid) or a store (customer.storeid).

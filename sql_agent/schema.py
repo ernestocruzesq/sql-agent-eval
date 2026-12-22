@@ -12,6 +12,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import sqlglot
+from sqlglot import exp
+
 from .db import connect
 
 BUSINESS_NOTES = (Path(__file__).parent / "business_notes.md").read_text(encoding="utf-8")
@@ -37,6 +40,15 @@ FROM pg_constraint con
 JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
 JOIN pg_attribute fa ON fa.attrelid = con.confrelid AND fa.attnum = con.confkey[1]
 WHERE con.contype = 'f' AND cardinality(con.conkey) = 1
+"""
+# Every column pair of every foreign key, including multi-column keys.
+KEY_LINKS_SQL = """
+SELECT con.conrelid::regclass::text || '.' || a.attname, con.confrelid::regclass::text || '.' || fa.attname
+FROM pg_constraint con
+CROSS JOIN LATERAL unnest(con.conkey, con.confkey) AS k(col, fcol)
+JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.col
+JOIN pg_attribute fa ON fa.attrelid = con.confrelid AND fa.attnum = k.fcol
+WHERE con.contype = 'f'
 """
 
 
@@ -69,8 +81,12 @@ def tokenize(text: str) -> list[str]:
 
 
 class SchemaIndex:
-    def __init__(self, tables: dict[str, Table], notes: str = BUSINESS_NOTES):
+    def __init__(self, tables: dict[str, Table], notes: str = BUSINESS_NOTES,
+                 key_links: list[tuple[str, str]] | None = None):
         self.tables = tables
+        self._links: dict[str, set[str]] = {}
+        for column, target in key_links or []:
+            self._links.setdefault(column, set()).add(target)
         self._notes = [(set(tokenize(line)), re.findall(r"[a-z]+\.[a-z]+", line)) for line in notes.splitlines()]
         self._docs = {name: Counter(tokenize(t.to_document())) for name, t in tables.items()}
         self._avg_len = sum(sum(d.values()) for d in self._docs.values()) / max(len(self._docs), 1)
@@ -85,7 +101,8 @@ class SchemaIndex:
             for table, column, target, target_column in conn.execute(FOREIGN_KEYS_SQL):
                 if table in tables and target in tables:
                     tables[table].foreign_keys[column] = f"{target}.{target_column}"
-        return cls(tables, notes)
+            key_links = conn.execute(KEY_LINKS_SQL).fetchall()
+        return cls(tables, notes, key_links)
 
     def _bm25(self, words: list[str], name: str, k1: float = 1.5, b: float = 0.75) -> float:
         doc, n = self._docs[name], len(self._docs)
@@ -129,3 +146,40 @@ class SchemaIndex:
 
     def to_prompt(self, names: list[str]) -> str:
         return "\n\n".join(self.tables[n].to_prompt() for n in names)
+
+    # ---------- Join check ----------
+
+    def _key_roots(self, column: str, seen: frozenset = frozenset()) -> set[str]:
+        """The key a column ultimately points to, following foreign keys to the end.
+
+        sales.store.salespersonid -> sales.salesperson -> humanresources.employee
+        -> person.person -> person.businessentity.businessentityid
+        """
+        targets = self._links.get(column, set()) - seen
+        if not targets:
+            return {column}
+        return set().union(*(self._key_roots(t, seen | {column}) for t in targets))
+
+    def join_problems(self, sql: str) -> list[str]:
+        """Joins that compare two different kinds of id, like a product id with a subcategory id.
+
+        Both columns must point, through foreign keys, to the same key. Only id columns
+        on known tables are checked, so joins on names or computed values are left alone.
+        """
+        tree = sqlglot.parse_one(sql, read="postgres")
+        aliases = {t.alias_or_name.lower(): f"{t.db}.{t.name}".lower() for t in tree.find_all(exp.Table) if t.db}
+
+        def full_name(column: exp.Column) -> str | None:
+            table = f"{column.db}.{column.table}".lower() if column.db else aliases.get(column.table.lower())
+            if table in self.tables and column.name.lower().endswith("id"):
+                return f"{table}.{column.name.lower()}"
+            return None
+
+        problems = []
+        for eq in tree.find_all(exp.EQ):
+            if not (isinstance(eq.left, exp.Column) and isinstance(eq.right, exp.Column)):
+                continue
+            a, b = full_name(eq.left), full_name(eq.right)
+            if a and b and not self._key_roots(a) & self._key_roots(b):
+                problems.append(f"{a} = {b}")
+        return problems

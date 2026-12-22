@@ -8,8 +8,8 @@ CASES = load_cases()
 TYPES = {"lookup", "join", "aggregation", "date", "refuse"}
 
 
-def test_sixty_questions_split_evenly():
-    assert Counter(c["split"] for c in CASES) == {"dev": 30, "test": 30}
+def test_ninety_questions_in_three_sets():
+    assert Counter(c["split"] for c in CASES) == {"dev": 30, "test": 30, "test2": 30}
 
 
 def test_ids_are_unique_and_types_known():

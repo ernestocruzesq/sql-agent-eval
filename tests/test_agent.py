@@ -92,3 +92,36 @@ def test_business_notes_bring_in_tables_that_keywords_miss():
     assert INDEX.search(question) == []
     notes = "- Revenue = SUM(sales.customer.total), an example note."
     assert SchemaIndex(INDEX.tables, notes).search(question) == ["sales.customer"]
+
+
+def test_join_check_follows_foreign_keys_to_the_same_key():
+    links = [
+        ("sales.salesorderdetail.productid", "sales.specialofferproduct.productid"),   # part of a 2-column key
+        ("sales.specialofferproduct.productid", "production.product.productid"),
+        ("production.product.productsubcategoryid", "production.productsubcategory.productsubcategoryid"),
+    ]
+    tables = {name: Table(name, "") for name in ["sales.salesorderdetail", "sales.specialofferproduct",
+                                                  "production.product", "production.productsubcategory"]}
+    index = SchemaIndex(tables, notes="", key_links=links)
+
+    good = ("SELECT 1 FROM sales.salesorderdetail d JOIN production.product p ON p.productid = d.productid "
+            "JOIN production.productsubcategory s ON s.productsubcategoryid = p.productsubcategoryid")
+    assert index.join_problems(good) == []
+
+    skipped_table = ("SELECT 1 FROM production.productsubcategory JOIN sales.salesorderdetail "
+                     "ON production.productsubcategory.productsubcategoryid = sales.salesorderdetail.productid")
+    assert index.join_problems(skipped_table) == [
+        "production.productsubcategory.productsubcategoryid = sales.salesorderdetail.productid"]
+
+    # Filters on values and joins on non-id columns are not checked.
+    assert index.join_problems("SELECT 1 FROM production.product p WHERE p.productid = 5") == []
+
+
+def test_a_bad_join_is_sent_back_to_the_model():
+    links = [("sales.customer.territoryid", "sales.salesterritory.territoryid")]
+    index = SchemaIndex(INDEX.tables, notes="", key_links=links)
+    bad = draft("SELECT COUNT(*) FROM sales.customer c JOIN sales.salesterritory t ON t.territoryid = c.customerid")
+    llm = FakeLLM(bad, GOOD)
+    state = build_agent(llm, index, write_answers=False, execute=seven).invoke(ask)
+    assert state["status"] == "answered" and state["attempts"] == 2
+    assert "two different kinds of id" in llm.prompts[1]

@@ -24,7 +24,7 @@ from sql_agent.schema import SchemaIndex
 from .scoring import same_result, tables_in
 
 HERE = Path(__file__).parent
-SPLITS = ("dev", "test")
+SPLITS = ("dev", "test", "test2")
 
 
 def load_cases(splits=SPLITS) -> list[dict]:
@@ -72,6 +72,7 @@ def metrics(rows: list[dict], price_in: float = 0, price_out: float = 0) -> dict
     for kind in ("lookup", "join", "aggregation", "date", "refuse"):
         out[f"- {kind}"] = share(r["correct"] for r in rows if r["type"] == kind)
     out |= {
+        "Wrong answers given as if correct": share(r["status"] == "answered" and not r["correct"] for r in data_rows),
         "Valid questions refused": share(r["wrongly_refused"] for r in data_rows),
         "Queries that ran without error": share(r["status"] == "answered" for r in data_rows),
         "Schema search found every needed table": share(r["tables_found"] for r in data_rows),
@@ -100,7 +101,7 @@ def summary_table(rows: list[dict], model: str, price_in: float = 0, price_out: 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model")
-    parser.add_argument("--split", choices=["dev", "test", "all"], default="all")
+    parser.add_argument("--split", choices=["dev", "test", "test2", "all"], default="all")
     parser.add_argument("--only", help="Run only ids or types that match this text, e.g. refuse")
     parser.add_argument("--plain-search", action="store_true", help="Schema search without the business notes")
     parser.add_argument("--price-in", type=float, default=0, help="USD per 1M input tokens")

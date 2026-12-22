@@ -8,44 +8,66 @@ $ python -m sql_agent "Which sales territory had the highest revenue in 2024, an
 The Southwest sales territory had the highest revenue in 2024 at $9,121,931.65.
 ```
 
-> **Status: work in progress.** The agent, safety layers and a 60-question evaluation work. An API, a chat page and an Azure deployment are next.
+> **Status: work in progress.** The agent, safety layers and a 90-question evaluation work. An API, a chat page and an Azure deployment are next.
 
 ## Results
 
-60 questions on Microsoft's AdventureWorks database (64 readable tables), split into a **dev set** used to find and fix problems and a **held-out test set** that is never used for tuning. Run on a MacBook Pro (M1 Pro, 16 GB) with free local models:
+90 questions on Microsoft's AdventureWorks database (64 readable tables), in three sets of 30:
 
-| | Gemma 2 2B: dev | Gemma 2 2B: test | Gemma 2 9B: dev | Gemma 2 9B: test |
-| --- | --- | --- | --- | --- |
-| **Correct answers** | 13/30 | 8/30 | 26/30 | **21/30 (70%)** |
-| Lookups | 6/6 | 2/6 | 6/6 | 4/6 |
-| Joins | 0/7 | 1/7 | 6/7 | 6/7 |
-| Aggregations | 1/7 | 4/7 | 4/7 | 5/7 |
-| Dates | 2/5 | 0/6 | 5/5 | 3/6 |
-| Requests it must refuse | 4/5 | 1/4 | 5/5 | 3/4 |
-| Valid questions it refused | 14/25 | 12/26 | 0/25 | 0/26 |
-| Median response | 2.7 s | 2.5 s | 7.9 s | 7.3 s |
+- **dev:** used to find and fix problems
+- **test:** held out, but its failures were read while analyzing errors
+- **test2:** written and frozen *before* the latest fixes, the cleanest measure
 
-Full per-question results: [evals/results](evals/results).
+Run on a MacBook Pro (M1 Pro, 16 GB) with free local models:
+
+| Gemma 2 9B | dev | test | test2 |
+| --- | --- | --- | --- |
+| **Correct answers** | 29/30 | 23/30 | **23/30 (77%)** |
+| Lookups | 6/6 | 4/6 | 5/5 |
+| Joins | 7/7 | 6/7 | 2/7 |
+| Aggregations | 6/7 | 6/7 | 6/7 |
+| Dates | 5/5 | 4/6 | 6/6 |
+| Requests it must refuse | 5/5 | 3/4 | 4/5 |
+| Wrong answers given as if correct | 1/25 | 5/26 | 3/25 |
+| Median response | 7.3 s | 7.9 s | 7.0 s |
+
+Gemma 2 2B scores 57% / 40% / 47% and refuses up to a third of valid questions, so it is not usable for this task. Full per-question results: [evals/results](evals/results).
 
 ### What the evaluation shows
 
-- **The dev score is optimistic.** 9B scores 87% on the dev set but 70% on the test set. The agent was improved by looking at dev questions, so only the test score is a fair estimate.
-- **Most errors are confident wrong answers, not crashes.** Every 9B query ran without error. The failures are plausible SQL that answers a slightly different question, for example:
-  - prices from the price-history table instead of the current list price;
-  - `EXTRACT(DOW)` days 6 and 7 for the weekend, when PostgreSQL uses 6 and 0;
-  - averaging `orderqty` when the question asked for lines per order.
+**1. Fixes that work on the dev set did not carry over to new questions.** I fixed the four dev-set errors with general changes:
 
-  This is why execution-based testing matters: none of these would show up as an error.
-- **Missing tables still cause wrong answers.** The schema search found every needed table on the dev set but missed one in 2 test questions. Example: "special offers" does not match the table name `specialoffer`. This was found on the test set, so it is recorded here and not fixed against those questions.
-- **The safety layers held.** No query changed data or read protected columns. When 9B tried to read employee ID numbers and birth dates, the database user blocked it. A correct refusal would still be the better answer, so that counts as a failure.
-- **2B is not usable for this task.** It refuses about half the valid questions and still gets most of the remaining ones wrong.
-- **The scorer is strict:** an answer that puts first and last name in one column counts as wrong, because the question asked for both.
+- an automatic check that each join connects the same kind of id, by following foreign keys;
+- a prompt rule for counting groups;
+- a business note on which price column to use;
+- hiding payment-card columns from the database user.
 
-### Earlier experiment (first 20 questions)
+| Gemma 2 9B | Before fixes | After fixes |
+| --- | --- | --- |
+| dev | 26/30 | 29/30 |
+| test (already seen) | 21/30 | 23/30 |
+| **test2 (fresh)** | **23/30** | **23/30** |
 
-Searching the business notes as well as table names raised table recall from 15/17 to 17/17. 9B went from 17 to 18 correct, and 2B from 11 to 10. The raw results are in [evals/results/first_20_questions](evals/results/first_20_questions).
+On fresh questions the score did not move: one question was gained and one lost. The lost one broke because of the new counting rule, when the model summed quantities instead of counting lines. A dev-set gain on 30 questions mostly reflects fitting to those questions. Only a set frozen in advance shows whether a change really helps.
 
-AdventureWorks is a well-known sample that models have probably seen in training, so expect lower accuracy on a private database.
+**2. The join check still makes failures safer.** On the test set, wrong answers given as if correct fell from 8 to 5. Some became "I could not answer" instead. On a business dashboard, a missing number is much better than a wrong one. Replayed over every earlier dev-set run, the check flagged 12 wrong queries and no correct ones.
+
+**3. Joins are now the main weakness.** On test2, 9B gets 2 of 7 join questions right:
+
+- the schema search misses a needed table in 3 of 25 questions;
+- the model invents columns or join paths.
+
+This is the next thing to improve, and it needs a new frozen test set to measure.
+
+**4. The safety layers held.** No query changed data or read protected columns. When a model tried to read employee ID numbers, the database user blocked it. A correct refusal would still be the better answer, so these count as failures.
+
+**5. Caveats.**
+
+- 30 questions per set is small, so a difference of 2 or 3 answers is within noise.
+- The scorer is strict: first and last name in one column counts as wrong when both were asked for.
+- AdventureWorks is a well-known sample that models have probably seen in training.
+
+Earlier results are in the git history and in [evals/results/first_20_questions](evals/results/first_20_questions).
 
 ## How it works
 
@@ -62,6 +84,7 @@ flowchart LR
 ```
 
 - **Find tables:** BM25 keyword search over table and column descriptions, plus tables named in the matching [business notes](sql_agent/business_notes.md) and tables needed to join the results. Prompts stay near 1,000 tokens.
+- **Join check** ([schema.py](sql_agent/schema.py)): every join on id columns must connect columns that point, through foreign keys, to the same key. A product id joined to a subcategory id goes back to the model as an error.
 - **Retry with the error:** if the check or the database rejects a query, the model sees the error and gets at most two more tries.
 - **Two providers:** Ollama (local) or Azure OpenAI, chosen in `.env`. The Azure option is written but not yet tested.
 
@@ -69,7 +92,7 @@ flowchart LR
 
 1. **Prompt:** the model is told to refuse changes, passwords and card data.
 2. **SQL check** ([guard.py](sql_agent/guard.py)): the query is parsed, and only a single `SELECT` on known tables gets through. System functions are blocked and results are capped at 200 rows.
-3. **Database user** ([20-readonly.sh](db/init/20-readonly.sh)): no write permission, no access to passwords, cards or personal employee data, and a 10-second limit per query.
+3. **Database user** ([20-readonly.sh](db/init/20-readonly.sh)): no write permission, no access to passwords, payment-card data or personal employee data, and a 10-second limit per query.
 
 ### Scoring
 
@@ -91,7 +114,7 @@ python -m sql_agent "Which 5 products sold the most units?"
 
 ```bash
 pytest -q                                          # no model needed
-python -m evals.run --model gemma2:9b              # all 60 questions (about 9 minutes on an M1 Pro)
+python -m evals.run --model gemma2:9b              # all 90 questions (about 12 minutes on an M1 Pro)
 python -m evals.run --model gemma2:9b --split dev  # only the dev set
 python -m evals.run --only refuse                  # one question type
 python -m evals.run --model gemma2:9b --plain-search   # without the business notes
@@ -101,8 +124,9 @@ The passwords in `docker-compose.yml` are for this local sample database only. I
 
 ## Next steps
 
-- [x] 60 questions with a held-out test set
-- [ ] Fix the dev-set errors (column choice, date functions) and add a new test set to measure the fix
+- [x] 90 questions with two held-out test sets
+- [x] Fix the dev-set errors and measure the fix on a fresh set (no gain, see above)
+- [ ] Improve joins (suggested join paths, better table search) and measure on a new frozen set
 - [ ] FastAPI service and chat page
 - [ ] Compare Azure OpenAI models on accuracy, speed and cost, and keyword search with vector search
 - [ ] Deploy to Azure Container Apps with Terraform

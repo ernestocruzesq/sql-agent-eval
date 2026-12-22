@@ -16,7 +16,14 @@ FROM pg_tables
 WHERE schemaname IN ('sales', 'production', 'person', 'humanresources', 'purchasing')
   AND (schemaname, tablename) NOT IN (
     ('person', 'password'), ('sales', 'creditcard'), ('sales', 'personcreditcard'),
-    ('humanresources', 'jobcandidate'), ('humanresources', 'employee'))
+    ('humanresources', 'jobcandidate'), ('humanresources', 'employee'), ('sales', 'salesorderheader'))
+\gexec
+
+-- Orders: everything except the payment card columns.
+SELECT format('GRANT SELECT (%s) ON sales.salesorderheader TO sql_agent', string_agg(quote_ident(column_name), ', '))
+FROM information_schema.columns
+WHERE table_schema = 'sales' AND table_name = 'salesorderheader'
+  AND column_name NOT IN ('creditcardid', 'creditcardapprovalcode')
 \gexec
 
 -- Employees: work-related columns only (no national id, birth date, login, gender or marital status).

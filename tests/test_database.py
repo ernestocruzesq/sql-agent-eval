@@ -27,6 +27,7 @@ def test_writes_fail_even_in_a_read_write_transaction(conn):
     "SELECT * FROM sales.creditcard",
     "SELECT nationalidnumber FROM humanresources.employee",
     "SELECT * FROM humanresources.vjobcandidate",
+    "SELECT creditcardid FROM sales.salesorderheader",
 ])
 def test_sensitive_data_is_not_readable(conn, sql):
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
