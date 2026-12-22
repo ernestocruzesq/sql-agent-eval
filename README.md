@@ -6,6 +6,8 @@ Ask a company database a question in plain English. A LangGraph agent finds the 
 
 The chat page shows each step as it happens (tables found, SQL written, safety checks, query run), then the answer, a chart, the table and the SQL.
 
+New to the project? **[The full guide](docs/GUIDE.md)** explains every part with diagrams: the model, the agent graph, the safety layers and the evaluation.
+
 > **Status: work in progress.** The agent, safety layers, chat page and a 90-question evaluation work. Next: an Azure deployment.
 
 ## Results
