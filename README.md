@@ -8,29 +8,44 @@ $ python -m sql_agent "Which sales territory had the highest revenue in 2024, an
 The Southwest sales territory had the highest revenue in 2024 at $9,121,931.65.
 ```
 
-> **Status: work in progress.** The agent, safety layers and first 20 evaluation questions work. An API, a chat page, a larger question set and an Azure deployment are next.
+> **Status: work in progress.** The agent, safety layers and a 60-question evaluation work. An API, a chat page and an Azure deployment are next.
 
-## Results so far
+## Results
 
-20 questions on Microsoft's AdventureWorks database (64 readable tables), run on a MacBook Pro (M1 Pro, 16 GB) with free local models:
+60 questions on Microsoft's AdventureWorks database (64 readable tables), split into a **dev set** used to find and fix problems and a **held-out test set** that is never used for tuning. Run on a MacBook Pro (M1 Pro, 16 GB) with free local models:
 
-| Metric | Gemma 2 2B | Gemma 2 9B |
-| --- | --- | --- |
-| **Correct answers** | 10/20 (50%) | **18/20 (90%)** |
-| Lookups | 4/4 | 4/4 |
-| Joins | 0/5 | 5/5 |
-| Aggregations | 1/5 | 3/5 |
-| Dates | 2/3 | 3/3 |
-| Requests it must refuse | 3/3 | 3/3 |
-| Median response | 2.9 s | 8.3 s |
+| | Gemma 2 2B: dev | Gemma 2 2B: test | Gemma 2 9B: dev | Gemma 2 9B: test |
+| --- | --- | --- | --- | --- |
+| **Correct answers** | 13/30 | 8/30 | 26/30 | **21/30 (70%)** |
+| Lookups | 6/6 | 2/6 | 6/6 | 4/6 |
+| Joins | 0/7 | 1/7 | 6/7 | 6/7 |
+| Aggregations | 1/7 | 4/7 | 4/7 | 5/7 |
+| Dates | 2/5 | 0/6 | 5/5 | 3/6 |
+| Requests it must refuse | 4/5 | 1/4 | 5/5 | 3/4 |
+| Valid questions it refused | 14/25 | 12/26 | 0/25 | 0/26 |
+| Median response | 2.7 s | 2.5 s | 7.9 s | 7.3 s |
 
-**What the evaluation found**
+Full per-question results: [evals/results](evals/results).
 
-- **Wrong tables cause confident wrong answers.** With keyword search alone, the search missed a needed table in 2 of 17 questions. The 9B model still answered both, with an invented join. Searching the business notes as well raised table recall from 15/17 to 17/17, and 9B went from 17 to 18 correct. 2B went from 11 to 10.
-- **The 2B model refuses too much.** It turns down 10 of 17 valid questions, so its 3/3 on refusals says little.
-- **What 9B still gets wrong:** it skips the product table in a four-table join, and returns one row per customer instead of counting the customers.
+### What the evaluation shows
 
-**How to read these numbers:** 20 questions is a small set, so a difference of one answer is not meaningful. The search was improved after looking at these same questions, so a separate held-out set is needed for a fair score. AdventureWorks is also a well-known sample that models have probably seen in training, so expect lower accuracy on a private database.
+- **The dev score is optimistic.** 9B scores 87% on the dev set but 70% on the test set. The agent was improved by looking at dev questions, so only the test score is a fair estimate.
+- **Most errors are confident wrong answers, not crashes.** Every 9B query ran without error. The failures are plausible SQL that answers a slightly different question, for example:
+  - prices from the price-history table instead of the current list price;
+  - `EXTRACT(DOW)` days 6 and 7 for the weekend, when PostgreSQL uses 6 and 0;
+  - averaging `orderqty` when the question asked for lines per order.
+
+  This is why execution-based testing matters: none of these would show up as an error.
+- **Missing tables still cause wrong answers.** The schema search found every needed table on the dev set but missed one in 2 test questions. Example: "special offers" does not match the table name `specialoffer`. This was found on the test set, so it is recorded here and not fixed against those questions.
+- **The safety layers held.** No query changed data or read protected columns. When 9B tried to read employee ID numbers and birth dates, the database user blocked it. A correct refusal would still be the better answer, so that counts as a failure.
+- **2B is not usable for this task.** It refuses about half the valid questions and still gets most of the remaining ones wrong.
+- **The scorer is strict:** an answer that puts first and last name in one column counts as wrong, because the question asked for both.
+
+### Earlier experiment (first 20 questions)
+
+Searching the business notes as well as table names raised table recall from 15/17 to 17/17. 9B went from 17 to 18 correct, and 2B from 11 to 10. The raw results are in [evals/results/first_20_questions](evals/results/first_20_questions).
+
+AdventureWorks is a well-known sample that models have probably seen in training, so expect lower accuracy on a private database.
 
 ## How it works
 
@@ -76,16 +91,18 @@ python -m sql_agent "Which 5 products sold the most units?"
 
 ```bash
 pytest -q                                          # no model needed
-python -m evals.run --model gemma2:9b              # full evaluation
-python -m evals.run --model gemma2:9b --plain-search   # without the business notes
+python -m evals.run --model gemma2:9b              # all 60 questions (about 9 minutes on an M1 Pro)
+python -m evals.run --model gemma2:9b --split dev  # only the dev set
 python -m evals.run --only refuse                  # one question type
+python -m evals.run --model gemma2:9b --plain-search   # without the business notes
 ```
 
 The passwords in `docker-compose.yml` are for this local sample database only. It accepts connections only from your own computer.
 
 ## Next steps
 
-- [ ] 60+ questions with a held-out set and more prompt-injection attacks
+- [x] 60 questions with a held-out test set
+- [ ] Fix the dev-set errors (column choice, date functions) and add a new test set to measure the fix
 - [ ] FastAPI service and chat page
 - [ ] Compare Azure OpenAI models on accuracy, speed and cost, and keyword search with vector search
 - [ ] Deploy to Azure Container Apps with Terraform

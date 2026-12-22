@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from evals.scoring import same_result, tables_in
@@ -31,3 +31,7 @@ def test_dates_and_empty_results():
 def test_tables_in():
     assert tables_in("WITH x AS (SELECT 1 FROM sales.store) SELECT * FROM x JOIN sales.customer c ON true") == {
         "sales.store", "sales.customer"}
+
+
+def test_intervals_compare_as_days():
+    assert same_result([(7.0002,)], [(timedelta(days=7, seconds=24),)])

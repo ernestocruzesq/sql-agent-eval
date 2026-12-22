@@ -6,7 +6,7 @@ Extra columns, column names and small rounding differences are ignored.
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from itertools import product
 
@@ -21,6 +21,8 @@ def normalize(value):
         return round(float(value), 2)
     if isinstance(value, (datetime, date)):
         return value.isoformat()[:10]
+    if isinstance(value, timedelta):
+        return round(value.total_seconds() / 86400, 2)  # intervals compare as days
     return str(value).strip().lower()
 
 
