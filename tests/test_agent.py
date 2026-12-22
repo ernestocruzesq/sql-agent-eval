@@ -125,3 +125,12 @@ def test_a_bad_join_is_sent_back_to_the_model():
     state = build_agent(llm, index, write_answers=False, execute=seven).invoke(ask)
     assert state["status"] == "answered" and state["attempts"] == 2
     assert "two different kinds of id" in llm.prompts[1]
+
+
+def test_rows_are_sorted_before_the_model_summarizes_them():
+    rows = QueryResult(["territory", "customers"], [("Northwest", 3520), ("Southwest", 4696), ("Central", 132)])
+    llm = FakeLLM(draft("SELECT name, COUNT(*) FROM sales.salesterritory GROUP BY name"))
+    build_agent(llm, INDEX, execute=lambda sql: rows).invoke(ask)
+    summary_prompt = llm.prompts[-1]
+    assert "sorted by customers, highest first" in summary_prompt
+    assert summary_prompt.index("Southwest") < summary_prompt.index("Northwest") < summary_prompt.index("Central")

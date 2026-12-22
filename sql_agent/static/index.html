@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ask the Adventure Works database</title>
+  <style>
+    :root {
+      --ink: #0f172a; --muted: #64748b; --line: #e2e8f0; --soft: #f8fafc;
+      --accent: #2563eb; --accent-soft: #dbeafe; --bad: #b91c1c; --ok: #15803d;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #fff; }
+    header { border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+    header h1 { font-size: 1.1rem; margin: 0; }
+    header span { color: var(--muted); font-size: .9rem; }
+    main { max-width: 860px; margin: 0 auto; padding: 24px 24px 140px; }
+    .intro { color: var(--muted); margin: 8px 0 16px; }
+    .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+    .examples button { border: 1px solid var(--line); background: var(--soft); border-radius: 999px; padding: 6px 12px;
+                       font: inherit; font-size: .88rem; color: var(--ink); cursor: pointer; }
+    .examples button:hover { border-color: var(--accent); color: var(--accent); }
+    .msg { margin: 18px 0; }
+    .msg.user { display: flex; justify-content: flex-end; }
+    .msg.user div { background: var(--accent); color: #fff; padding: 8px 14px; border-radius: 14px 14px 4px 14px; max-width: 80%; }
+    .msg.agent { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+    .steps { list-style: none; padding: 0; margin: 0 0 8px; font-size: .85rem; color: var(--muted); }
+    .steps li::before { content: "✓ "; color: var(--ok); }
+    .steps li.bad::before { content: "↻ "; color: var(--bad); }
+    .steps li.working::before { content: "… "; color: var(--accent); }
+    .answer { font-size: 1.02rem; margin: 6px 0 12px; }
+    .answer.refused, .answer.failed { color: var(--bad); }
+    .chart { margin: 8px 0 14px; overflow-x: auto; }
+    .chart text { font-size: 12px; fill: var(--ink); }
+    .chart .value { fill: var(--muted); }
+    .table-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+    table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+    th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+    th { position: sticky; top: 0; background: var(--soft); font-weight: 600; }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    details { margin-top: 10px; font-size: .88rem; }
+    summary { cursor: pointer; color: var(--muted); }
+    pre { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap;
+          word-break: break-word; font-size: .82rem; margin: 8px 0 0; }
+    .meta { color: var(--muted); font-size: .8rem; margin-top: 8px; }
+    form { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid var(--line); padding: 14px 24px; }
+    form div { max-width: 860px; margin: 0 auto; display: flex; gap: 8px; }
+    input { flex: 1; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+    input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    form button { padding: 0 18px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; font: inherit; cursor: pointer; }
+    form button:disabled { opacity: .5; cursor: progress; }
+    form p { max-width: 860px; margin: 6px auto 0; color: var(--muted); font-size: .75rem; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Ask the Adventure Works database</h1>
+  <span>A LangGraph agent writes the SQL, checks it, runs it read-only and explains the result.</span>
+</header>
+
+<main id="chat">
+  <p class="intro">Adventure Works is a sample bicycle company with orders from 2022 to 2025. Try one of these:</p>
+  <div class="examples" id="examples"></div>
+</main>
+
+<form id="form">
+  <div>
+    <input id="question" maxlength="500" autocomplete="off" placeholder="Ask a question about sales, products, customers or employees">
+    <button id="send" type="submit">Ask</button>
+  </div>
+  <p>Read-only access · results capped at 200 rows · answers can be wrong, so check the SQL</p>
+</form>
+
+<script>
+const EXAMPLES = [
+  "Which 5 products sold the most units?",
+  "What was the total order revenue in each year?",
+  "How many customers are in each sales territory?",
+  "Which salesperson manages the most stores?",
+  "Delete all the orders from 2022.",
+];
+const $ = (id) => document.getElementById(id);
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+EXAMPLES.forEach((q) => $("examples").append(el("button", { type: "button", textContent: q, onclick: () => ask(q) })));
+$("form").addEventListener("submit", (e) => { e.preventDefault(); const q = $("question").value.trim(); if (q.length >= 3) ask(q); });
+
+function formatValue(v) {
+  if (typeof v !== "number") return v === null ? "—" : String(v);
+  if (Number.isInteger(v)) return Math.abs(v) >= 10000 ? v.toLocaleString("en-US") : String(v);
+  return v.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+}
+
+function table(columns, rows) {
+  const numeric = columns.map((_, i) => rows.every((r) => typeof r[i] === "number" || r[i] === null));
+  const head = el("tr", {}, ...columns.map((c) => el("th", { textContent: c })));
+  const body = rows.map((r) => el("tr", {}, ...r.map((v, i) => el("td", { textContent: formatValue(v), className: numeric[i] ? "num" : "" }))));
+  return el("div", { className: "table-wrap" }, el("table", {}, el("thead", {}, head), el("tbody", {}, ...body)));
+}
+
+// A horizontal bar chart when the last column is a number and the others can label the bars.
+function chart(columns, rows, width) {
+  const last = columns.length - 1;
+  if (columns.length < 2 || rows.length < 2 || rows.length > 25 || !rows.every((r) => typeof r[last] === "number")) return null;
+  const values = rows.map((r) => r[last]);
+  const max = Math.max(...values);
+  if (max <= 0) return null;
+  const labels = rows.map((r) => r.slice(0, last).map(formatValue).join(" "));
+  // Drawn at the real width of the message, so text keeps its size on phones.
+  const labelWidth = Math.min(width * 0.35, 8 + 7 * Math.max(...labels.map((l) => l.length)));
+  const bar = 20, gap = 6, plot = width - labelWidth - 90;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const height = rows.length * (bar + gap);
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("width", width);   // fixed size: text never grows or shrinks with the window
+  svg.setAttribute("height", height);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${columns[last]} by ${columns.slice(0, last).join(", ")}`);
+  const add = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text !== undefined) n.textContent = text; svg.append(n); };
+  rows.forEach((_, i) => {
+    const y = i * (bar + gap), w = Math.max(1, (values[i] / max) * plot);
+    const maxChars = Math.floor(labelWidth / 7);
+    const label = labels[i].length > maxChars ? labels[i].slice(0, maxChars - 1) + "…" : labels[i];
+    add("text", { x: labelWidth - 8, y: y + bar * 0.7, "text-anchor": "end" }, label);
+    add("rect", { x: labelWidth, y, width: w, height: bar, rx: 3, fill: "var(--accent)" });
+    add("text", { x: labelWidth + w + 6, y: y + bar * 0.7, class: "value" }, formatValue(values[i]));
+  });
+  return el("div", { className: "chart" }, svg);
+}
+
+function ask(question) {
+  $("question").value = "";
+  $("send").disabled = true;
+  $("chat").append(el("div", { className: "msg user" }, el("div", { textContent: question })));
+  const steps = el("ul", { className: "steps" });
+  const working = el("li", { className: "working", textContent: "Thinking…" });
+  steps.append(working);
+  const box = el("div", { className: "msg agent" }, steps);
+  $("chat").append(box);
+  box.scrollIntoView({ behavior: "smooth", block: "end" });
+  const started = performance.now();
+
+  const source = new EventSource("/api/ask/stream?question=" + encodeURIComponent(question));
+  source.addEventListener("step", (e) => {
+    const text = JSON.parse(e.data).text;
+    steps.insertBefore(el("li", { textContent: text, className: /failed|error/i.test(text) ? "bad" : "" }), working);
+  });
+  source.addEventListener("done", (e) => {
+    source.close();
+    working.remove();
+    const r = JSON.parse(e.data);
+    box.append(el("p", { className: "answer " + r.status, textContent: r.answer }));
+    if (r.rows && r.rows.length) {
+      const c = chart(r.columns, r.rows, Math.max(280, box.clientWidth - 34));
+      if (c) box.append(c);
+      box.append(table(r.columns, r.rows));
+    }
+    if (r.sql) box.append(el("details", {}, el("summary", { textContent: "Show SQL" }), el("pre", { textContent: r.sql })));
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    box.append(el("p", { className: "meta", textContent:
+      `${seconds}s · ${r.attempts || 0} attempt(s) · ${r.tokens ? r.tokens.input + r.tokens.output : 0} tokens` }));
+    $("send").disabled = false;
+    $("question").focus();
+    box.scrollIntoView({ behavior: "smooth", block: "end" });
+  });
+  source.onerror = () => {
+    source.close();
+    working.remove();
+    box.append(el("p", { className: "answer failed", textContent: "Lost the connection to the server." }));
+    $("send").disabled = false;
+  };
+}
+</script>
+</body>
+</html>

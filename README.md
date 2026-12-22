@@ -2,13 +2,11 @@
 
 Ask a company database a question in plain English. A LangGraph agent finds the right tables, writes the SQL, checks it, runs it as a read-only user and explains the result. A test suite then **measures how often it is right**, which is the part most text-to-SQL demos leave out.
 
-```text
-$ python -m sql_agent "Which sales territory had the highest revenue in 2024, and how much was it?"
+![Chat page: the agent's steps, its answer, a chart and the result table](docs/chat.png)
 
-The Southwest sales territory had the highest revenue in 2024 at $9,121,931.65.
-```
+The chat page shows each step as it happens (tables found, SQL written, safety checks, query run), then the answer, a chart, the table and the SQL.
 
-> **Status: work in progress.** The agent, safety layers and a 90-question evaluation work. An API, a chat page and an Azure deployment are next.
+> **Status: work in progress.** The agent, safety layers, chat page and a 90-question evaluation work. Next: an Azure deployment.
 
 ## Results
 
@@ -86,6 +84,7 @@ flowchart LR
 - **Find tables:** BM25 keyword search over table and column descriptions, plus tables named in the matching [business notes](sql_agent/business_notes.md) and tables needed to join the results. Prompts stay near 1,000 tokens.
 - **Join check** ([schema.py](sql_agent/schema.py)): every join on id columns must connect columns that point, through foreign keys, to the same key. A product id joined to a subcategory id goes back to the model as an error.
 - **Retry with the error:** if the check or the database rejects a query, the model sees the error and gets at most two more tries.
+- **Written answer:** a second model call explains the rows. Rows are sorted by their number first, because a small model misread rankings in unsorted rows. The evaluation scores the rows, not this text.
 - **Two providers:** Ollama (local) or Azure OpenAI, chosen in `.env`. The Azure option is written but not yet tested.
 
 ### Safety: three independent layers
@@ -100,17 +99,34 @@ The agent's **rows** are compared with those of a hand-written reference query, 
 
 ## Run it
 
-Needs Docker, Python 3.11+ and [Ollama](https://ollama.com).
+Needs Docker and [Ollama](https://ollama.com) with a model pulled (`ollama pull gemma2:9b`).
 
 ```bash
-docker compose up -d --build --wait     # first build takes a few minutes
+cp .env.example .env
+docker compose up -d --build --wait     # database + app; the first build takes a few minutes
+```
+
+Open http://localhost:8000. The app container uses the Ollama model running on your computer.
+
+**API**
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `POST` | `/api/ask` with `{"question": "..."}` | answer, SQL, columns, rows, attempts, tokens |
+| `GET` | `/api/ask/stream?question=...` | the agent's steps as server-sent events, then the same answer |
+| `GET` | `/healthz` | `{"status": "ok"}` |
+
+**Without Docker for the app** (Python 3.11+):
+
+```bash
+docker compose up -d --wait db
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-cp .env.example .env
-ollama pull gemma2:9b
-
-python -m sql_agent "Which 5 products sold the most units?"
+uvicorn sql_agent.api:app --port 8000           # chat page
+python -m sql_agent "Which 5 products sold the most units?"   # or the terminal
 ```
+
+**Tests and evaluation**
 
 ```bash
 pytest -q                                          # no model needed
@@ -120,14 +136,14 @@ python -m evals.run --only refuse                  # one question type
 python -m evals.run --model gemma2:9b --plain-search   # without the business notes
 ```
 
-The passwords in `docker-compose.yml` are for this local sample database only. It accepts connections only from your own computer.
+The passwords in `docker-compose.yml` are for this local sample database only. Both containers accept connections only from your own computer.
 
 ## Next steps
 
 - [x] 90 questions with two held-out test sets
 - [x] Fix the dev-set errors and measure the fix on a fresh set (no gain, see above)
+- [x] FastAPI service and chat page with live steps
 - [ ] Improve joins (suggested join paths, better table search) and measure on a new frozen set
-- [ ] FastAPI service and chat page
 - [ ] Compare Azure OpenAI models on accuracy, speed and cost, and keyword search with vector search
 - [ ] Deploy to Azure Container Apps with Terraform
 

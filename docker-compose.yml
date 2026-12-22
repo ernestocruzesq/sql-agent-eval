@@ -16,5 +16,21 @@ services:
       timeout: 3s
       retries: 60
 
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Inside Docker the database is "db", and Ollama runs on the host computer.
+      DATABASE_URL: postgresql://sql_agent:${AGENT_DB_PASSWORD:-local-agent-only}@db:5432/adventureworks
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+    ports:
+      - "127.0.0.1:8000:8000"
+
 volumes:
   pgdata:
