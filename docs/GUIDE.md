@@ -86,7 +86,7 @@ The model is called **twice** per question: once to write the SQL, once to expla
 ## 3. The big picture
 
 ```mermaid
-flowchart LR
+flowchart TB
     U([Business user]) -->|question| P[Chat page<br/>index.html]
     P -->|HTTP, live steps| A[FastAPI app<br/>api.py]
     A --> G[LangGraph agent<br/>agent.py]
@@ -274,7 +274,7 @@ sequenceDiagram
 A model can be tricked, or simply wrong. So safety doesn't depend on the model behaving. There are three independent layers, and any one of them is enough to stop a harmful query.
 
 ```mermaid
-flowchart LR
+flowchart TB
     Q[Question] --> L1
     L1["Layer 1 · Prompt<br/>model told to refuse<br/>writes, secrets, injections"] --> L2
     L2["Layer 2 · SQL guard<br/>sqlglot parses the query;<br/>only one SELECT on known tables"] --> L3
@@ -338,7 +338,7 @@ The agent's SQL is **not** compared with the reference SQL as text, because two 
 This is the most important idea in the evaluation.
 
 ```mermaid
-flowchart LR
+flowchart TB
     D["dev (30)<br/>look at failures,<br/>fix them freely"] --> T["test (30)<br/>held out at first;<br/>failures were later read"]
     T --> T2["test2 (30)<br/>written and frozen<br/>BEFORE the fixes"]
     T2 --> V{{"Did the fixes<br/>really help?"}}
